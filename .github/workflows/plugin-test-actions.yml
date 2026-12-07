@@ -51,6 +51,13 @@ jobs:
       - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist
 
+      - name: Check PHPUnit version
+        run: |
+          composer show phpunit/phpunit || true
+          phpunit --version || true
+      
+      - name: Install Composer dependencies
+
       - name: Install WordPress test suite
         run: |
           bash bin/install-wp-tests.sh wordpress_test root root 127.0.0.1 latest
