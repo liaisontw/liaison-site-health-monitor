@@ -31,7 +31,7 @@ class LIAISIHM_Query_Profiler {
         }
 
         // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
-        error_log( 'queries count=' . ( is_array( $wpdb->queries ) ? count( $wpdb->queries ) : 'not array' ) );
+        //error_log( 'queries count=' . ( is_array( $wpdb->queries ) ? count( $wpdb->queries ) : 'not array' ) );
  
         $slow_queries = [];
         $current_time = current_time( 'mysql' );
@@ -44,6 +44,11 @@ class LIAISIHM_Query_Profiler {
             // 安全解構：WP 核心格式有時會包含多個元素（如執行起始時間）
             $sql    = $query[0] ?? '';
             $time   = $query[1] ?? 0;
+
+            // 忽略空 SQL 或純空白 SQL
+            if ( ! is_string( $sql ) || '' === trim( $sql ) ) {
+                continue;
+            }
 
             $time_ms = $time * 1000;
             if ( $time_ms < $threshold_ms ) {
@@ -94,6 +99,7 @@ class LIAISIHM_Query_Profiler {
         }
     }
 
+    /*
     private static function get_simplified_backtrace() {
         // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace
         $trace = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
@@ -115,7 +121,39 @@ class LIAISIHM_Query_Profiler {
 
         return implode( "\n", $stack );
     }
+        */
     
+    private static function get_simplified_backtrace( $trace = null ) {
+        if ( null === $trace ) {
+            // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace
+            $trace = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
+        }
+
+        $stack = [];
+
+        foreach ( $trace as $node ) {
+            // 排除 WordPress 核心資料庫處理檔案
+            if (
+                isset( $node['file'] ) &&
+                strpos( $node['file'], 'wp-db.php' ) === false &&
+                strpos( $node['file'], 'class-shm-wpdb.php' ) === false
+            ) {
+                $file = str_replace( ABSPATH, '', $node['file'] );
+                $line = $node['line'] ?? 0;
+                $function = $node['function'] ?? '';
+
+                $stack[] = "{$file}:{$line} ({$function})";
+            }
+
+            // 最多保留五層
+            if ( count( $stack ) >= 5 ) {
+                break;
+            }
+        }
+
+        return implode( "\n", $stack );
+    }
+
 
     private static function save_batch( array $data ) {
         // 在這裡呼叫 LIAISIHM_DB::insert_batch
@@ -125,10 +163,17 @@ class LIAISIHM_Query_Profiler {
         //LIAISIHM_DB::insert_batch( $data );
     }
 
+    //private static function normalize_sql( $sql ) {
+    //    $sql = preg_replace( '/\'[^\']*\'/', '?', $sql );
+    //    $sql = preg_replace( '/\b\d+\b/', '?', $sql );
+    //    return trim( $sql );
+    //}
+
     private static function normalize_sql( $sql ) {
-        $sql = preg_replace( '/\'[^\']*\'/', '?', $sql );
-        $sql = preg_replace( '/\b\d+\b/', '?', $sql );
-        return trim( $sql );
+        $sql = preg_replace( "/'(?:''|[^'])*'/", '?', $sql );
+        $sql = preg_replace( '/(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])/', '?', $sql );
+
+        return trim( preg_replace( '/\s+/', ' ', $sql ) );
     }
 
     private static function has_index( $sql ) {
@@ -143,18 +188,19 @@ class LIAISIHM_Query_Profiler {
         // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Checking for indexes is a read-only operation and does not modify the database.
         $explain = $wpdb->get_results( 'EXPLAIN ' . $sql, ARRAY_A );
 
-        if ( null === $explain ) {
+        // SQL 執行失敗或沒有取得 EXPLAIN 結果
+        if ( ! empty( $wpdb->last_error ) || empty( $explain ) ) {
             return null;
         }
-       
-        foreach ( (array) $explain as $row ) {
+
+        foreach ( $explain as $row ) {
             if ( empty( $row['key'] ) ) {
                 return false;
             }
         }
+
         return true;
     }
-
     /*
     將 collect_and_store_queries 設為 static（靜態方法）主要
     有以下三個層次的考量：

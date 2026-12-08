@@ -1,10 +1,30 @@
 <?php
+
+/**
+ * Test Case										驗證重點			優先度
+ * test_collect_queries_at_threshold()				Threshold 邊界		 高
+ * test_collect_queries_multiple_slow_queries()		多筆慢查詢			  高
+ * test_collect_queries_groups_same_pattern()		Pattern 分組		 高
+ * test_collect_queries_accumulates_pattern_time()	Count / Time 累計	 高
+ * test_collect_queries_ignores_empty_query()		空 SQL				 中
+ * test_normalize_sql_with_multiple_literals()		SQL Literal 標準化	 中
+ * test_has_index_invalid_query()					無效 SQL / EXPLAIN	 中
+ * test_get_simplified_backtrace_limit()			Backtrace 五層限制	  中
+ */
+
 /**
  * Class LIAISIHM_Query_Profiler_Test
  *
  * @package Liaison_Site_Health_Monitor
  */
 class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
+
+	private function get_profiler_patterns() {
+		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
+		$property   = $reflection->getProperty( 'patterns' );
+
+		return $property->getValue();
+	}
 
 	public function setUp(): void {
 		parent::setUp();
@@ -15,7 +35,7 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 		// 重置私有 static 屬性 patterns
 		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
 		$property   = $reflection->getProperty( 'patterns' );
-		$property->setAccessible( true );
+
 		$property->setValue( null, [] );
 
 		delete_option( 'liaisihm_slow_query_threshold' );
@@ -44,7 +64,6 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 	public function test_normalize_sql() {
 		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
 		$method     = $reflection->getMethod( 'normalize_sql' );
-		$method->setAccessible( true );
 
 		$raw_sql  = "SELECT * FROM wp_posts WHERE ID = 10 AND post_type = 'post'";
 		$expected = "SELECT * FROM wp_posts WHERE ID = ? AND post_type = ?";
@@ -59,7 +78,6 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 	public function test_has_index_non_select() {
 		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
 		$method     = $reflection->getMethod( 'has_index' );
-		$method->setAccessible( true );
 
 		$insert_sql = "INSERT INTO wp_options (option_name, option_value) VALUES ('test', '123')";
 		$result     = $method->invoke( null, $insert_sql );
@@ -80,7 +98,6 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 	public function test_has_index_with_valid_query() {
 		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
 		$method     = $reflection->getMethod( 'has_index' );
-		$method->setAccessible( true );
 
 		global $wpdb;
 
@@ -116,10 +133,7 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 		LIAISIHM_Query_Profiler::collect_and_store_queries();
 
 		// 讀取私有靜態 patterns 變數，確認快查詢未被紀錄至 patterns
-		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
-		$property   = $reflection->getProperty( 'patterns' );
-		$property->setAccessible( true );
-		$patterns = $property->getValue();
+		$patterns = $this->get_profiler_patterns();
 
 		$this->assertEmpty( $patterns );
 
@@ -144,10 +158,7 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 
 		LIAISIHM_Query_Profiler::collect_and_store_queries();
 
-		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
-		$property   = $reflection->getProperty( 'patterns' );
-		$property->setAccessible( true );
-		$patterns = $property->getValue();
+		$patterns = $this->get_profiler_patterns();
 
 		$normalized_key = "SELECT * FROM {$wpdb->posts} WHERE ID = ?";
 
@@ -164,12 +175,284 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 	public function test_get_simplified_backtrace() {
 		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
 		$method     = $reflection->getMethod( 'get_simplified_backtrace' );
-		$method->setAccessible( true );
 
 		$backtrace = $method->invoke( null );
 
 		$this->assertIsString( $backtrace );
 		$this->assertStringNotContainsString( 'wp-db.php', $backtrace );
 		$this->assertStringNotContainsString( 'class-shm-wpdb.php', $backtrace );
+	}
+
+	/**
+	 * 測試執行時間剛好等於 Threshold 時仍會被記錄
+	 */
+	public function test_collect_queries_at_threshold() {
+		global $wpdb;
+
+		update_option( 'liaisihm_slow_query_threshold', 50 );
+
+		$original_queries = $wpdb->queries;
+
+		try {
+			$wpdb->queries = [
+				[
+					"SELECT * FROM {$wpdb->posts} WHERE ID = 100",
+					0.050,
+					'stack_trace',
+				],
+			];
+
+			LIAISIHM_Query_Profiler::collect_and_store_queries();
+
+			$patterns = $this->get_profiler_patterns();
+			$key      = "SELECT * FROM {$wpdb->posts} WHERE ID = ?";
+
+			//var_dump( $patterns );
+			$this->assertArrayHasKey( $key, $patterns );
+			$this->assertSame( 1, $patterns[ $key ]['count'] );
+			$this->assertEqualsWithDelta( 0.050, $patterns[ $key ]['time'], 0.000001 );
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
+	}
+
+	/**
+	 * 測試多筆不同慢查詢是否都被收集
+	 */
+	public function test_collect_queries_multiple_slow_queries() {
+		global $wpdb;
+
+		update_option( 'liaisihm_slow_query_threshold', 10 );
+
+		$original_queries = $wpdb->queries;
+
+		try {
+			$wpdb->queries = [
+				[
+					"SELECT * FROM {$wpdb->posts} WHERE ID = 100",
+					0.020,
+					'stack_trace',
+				],
+				[
+					"SELECT * FROM {$wpdb->options} WHERE option_id = 200",
+					0.030,
+					'stack_trace',
+				],
+			];
+
+			LIAISIHM_Query_Profiler::collect_and_store_queries();
+
+			$patterns = $this->get_profiler_patterns();
+
+			$this->assertCount( 2, $patterns );
+
+			$this->assertArrayHasKey(
+				"SELECT * FROM {$wpdb->posts} WHERE ID = ?",
+				$patterns
+			);
+
+			$this->assertArrayHasKey(
+				"SELECT * FROM {$wpdb->options} WHERE option_id = ?",
+				$patterns
+			);
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
+	}
+
+	/**
+	 * 測試不同參數的相同 SQL 是否歸入同一 Pattern
+	 */
+	public function test_collect_queries_groups_same_pattern() {
+		global $wpdb;
+
+		update_option( 'liaisihm_slow_query_threshold', 10 );
+
+		$original_queries = $wpdb->queries;
+
+		try {
+			$wpdb->queries = [
+				[
+					"SELECT * FROM {$wpdb->posts} WHERE ID = 100",
+					0.020,
+					'stack_trace',
+				],
+				[
+					"SELECT * FROM {$wpdb->posts} WHERE ID = 200",
+					0.030,
+					'stack_trace',
+				],
+			];
+
+			LIAISIHM_Query_Profiler::collect_and_store_queries();
+
+			$patterns = $this->get_profiler_patterns();
+			$key      = "SELECT * FROM {$wpdb->posts} WHERE ID = ?";
+
+			$this->assertCount( 1, $patterns );
+			$this->assertArrayHasKey( $key, $patterns );
+			$this->assertSame( 2, $patterns[ $key ]['count'] );
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
+	}
+
+	/**
+	 * 測試 Pattern 的 count 和 time 累計是否正確
+	 */
+	public function test_collect_queries_accumulates_pattern_time() {
+		global $wpdb;
+
+		update_option( 'liaisihm_slow_query_threshold', 10 );
+
+		$original_queries = $wpdb->queries;
+
+		try {
+			$wpdb->queries = [
+				[
+					"SELECT * FROM {$wpdb->posts} WHERE ID = 100",
+					0.015,
+					'stack_trace',
+				],
+				[
+					"SELECT * FROM {$wpdb->posts} WHERE ID = 200",
+					0.020,
+					'stack_trace',
+				],
+				[
+					"SELECT * FROM {$wpdb->posts} WHERE ID = 300",
+					0.025,
+					'stack_trace',
+				],
+			];
+
+			LIAISIHM_Query_Profiler::collect_and_store_queries();
+
+			$patterns = $this->get_profiler_patterns();
+			$key      = "SELECT * FROM {$wpdb->posts} WHERE ID = ?";
+
+			$this->assertSame( 3, $patterns[ $key ]['count'] );
+
+			$this->assertEqualsWithDelta(
+				0.060,
+				$patterns[ $key ]['time'],
+				0.000001
+			);
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
+	}
+
+	/**
+	 * 測試空 SQL 不應建立 Slow Query Pattern
+	 */
+	public function test_collect_queries_ignores_empty_query() {
+		global $wpdb;
+
+		update_option( 'liaisihm_slow_query_threshold', 10 );
+
+		$original_queries = $wpdb->queries;
+
+		try {
+			$wpdb->queries = [
+				[ '', 0.020, 'stack_trace' ],
+				[ '   ', 0.030, 'stack_trace' ],
+			];
+
+			LIAISIHM_Query_Profiler::collect_and_store_queries();
+
+			$patterns = $this->get_profiler_patterns();
+
+			$this->assertEmpty( $patterns );
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
+	}
+
+	/**
+	 * 測試多個字串、整數及浮點數的 SQL 標準化
+	 */
+	public function test_normalize_sql_with_multiple_literals() {
+		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
+		$method     = $reflection->getMethod( 'normalize_sql' );
+		//$method->setAccessible( true );
+
+		$raw_sql = "
+			SELECT * FROM wp_posts
+			WHERE post_title = 'Hello World'
+			AND post_status = 'publish'
+			AND ID IN (10, 20)
+			AND menu_order > 1.25
+		";
+
+		//normalize_sql() 最後有： return trim( preg_replace( '/\s+/', ' ', $sql ) );
+		//這會把連續的換行、Tab、空格全部壓縮成一個空格。
+		//所以實際結果是：
+		//SELECT * FROM wp_posts WHERE post_title = ? AND post_status = ? AND ID IN (?, ?) AND menu_order > ?
+		//但測試的 $expected 使用多行字串：
+
+		//$expected = "
+		//	SELECT * FROM wp_posts
+		//	WHERE post_title = ?
+		//	AND post_status = ?
+		//	AND ID IN (?, ?)
+		//	AND menu_order > ?
+		//";
+
+		$expected = 'SELECT * FROM wp_posts WHERE post_title = ? AND post_status = ? AND ID IN (?, ?) AND menu_order > ?';
+
+		$result = $method->invoke( null, $raw_sql );
+
+		$this->assertSame( trim( $expected ), $result );
+	}
+
+	/**
+	 * 測試無效 SELECT 查詢的 Index 狀態應回傳 null
+	 */
+	public function test_has_index_invalid_query() {
+		global $wpdb;
+
+		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
+		$method     = $reflection->getMethod( 'has_index' );
+
+		$suppress_errors = $wpdb->suppress_errors();
+
+		try {
+			$invalid_sql = 'SELECT FROM invalid_table';
+
+			$result = $method->invoke( null, $invalid_sql );
+
+			$this->assertNull( $result );
+		} finally {
+			$wpdb->suppress_errors( $suppress_errors );
+		}
+	}
+
+	/**
+	 * 測試簡化 Backtrace 最多只保留五層
+	 */
+	public function test_get_simplified_backtrace_limit() {
+		$reflection = new ReflectionClass( 'LIAISIHM_Query_Profiler' );
+		$method     = $reflection->getMethod( 'get_simplified_backtrace' );
+
+		$backtrace = [];
+
+		for ( $i = 1; $i <= 8; $i++ ) {
+			$backtrace[] = [
+				'file'     => ABSPATH . "wp-content/plugins/test-plugin/file-{$i}.php",
+				'line'     => $i * 10,
+				'function' => "test_function_{$i}",
+			];
+		}
+
+		$result = $method->invoke( null, $backtrace );
+
+		$lines = array_filter( explode( "\n", $result ) );
+
+		$this->assertCount( 5, $lines );
+
+		$this->assertStringContainsString( 'file-1.php', $result );
+		$this->assertStringContainsString( 'file-5.php', $result );
+		$this->assertStringNotContainsString( 'file-6.php', $result );
 	}
 }
