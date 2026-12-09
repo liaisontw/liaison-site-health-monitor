@@ -10,6 +10,24 @@
  * test_normalize_sql_with_multiple_literals()		SQL Literal 標準化	 中
  * test_has_index_invalid_query()					無效 SQL / EXPLAIN	 中
  * test_get_simplified_backtrace_limit()			Backtrace 五層限制	  中
+ * 
+ * Test Case					現有測試方法									狀態
+ * SAVEQUERIES disabled			test_init_when_savequeries_disabled()			已有
+ * Query below threshold		test_collect_queries_ignores_fast_queries()		已有
+ * Query exceeds threshold		test_collect_queries_captures_slow_query()		已有
+ * Query equals threshold		test_collect_queries_at_threshold()				已有
+ * Multiple slow queries		test_collect_queries_multiple_slow_queries()	已有
+ * Multiple identical patterns	test_collect_queries_groups_same_pattern()		已有
+ * Count / Time accumulation	test_collect_queries_accumulates_pattern_time()	已有
+ * Empty SQL					test_collect_queries_ignores_empty_query()		已有
+ * SQL normalization			test_normalize_sql_with_multiple_literals()		已有
+ * Invalid SELECT				test_has_index_invalid_query()					已有
+ * Missing call stack			尚未獨立驗證									 待補
+ * Empty $wpdb->queries			test_collect_queries_with_empty_queries()		已有
+ * Invalid query entry			test_collect_queries_ignores_invalid_entries()	已有
+ * Shutdown hook duplicate		test_init_does_not_register_duplicate_shutdown_hooks() risky
+ * SAVEQUERIES enabled			test_init_when_savequeries_enabled()			 risky
+ * Database persistence			目前未接通										 待實作
  */
 
 /**
@@ -41,6 +59,147 @@ class LIAISIHM_Query_Profiler_Test extends WP_UnitTestCase {
 		delete_option( 'liaisihm_slow_query_threshold' );
 		parent::tearDown();
 	}
+
+	/**
+	 * 預期：沒有任何查詢時，不產生錯誤，也不建立 Pattern。
+	 */
+	public function test_collect_queries_with_empty_queries() {
+
+		global $wpdb;
+
+		$original_queries = $wpdb->queries;
+
+		try {
+			$wpdb->queries = [];
+
+			LIAISIHM_Query_Profiler::collect_and_store_queries();
+
+			$this->assertEmpty( $this->get_profiler_patterns() );
+
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
+	}
+
+	/**
+	 * 預期：格式不正確的 Query Entry 應忽略，不應造成 PHP Warning 或 Fatal Error。
+	 */
+	public function test_collect_queries_ignores_invalid_entries() {
+
+		global $wpdb;
+
+		update_option( 'liaisihm_slow_query_threshold', 10 );
+
+		$original_queries = $wpdb->queries;
+
+		try {
+			$wpdb->queries = [
+				null,
+				[],
+				[ 'SELECT * FROM wp_posts' ],
+				[ 'SELECT * FROM wp_posts', 'invalid-time' ],
+				[ null, 0.020, 'stack' ],
+				[ '', 0.020, 'stack' ],
+			];
+
+			LIAISIHM_Query_Profiler::collect_and_store_queries();
+
+			$this->assertEmpty( $this->get_profiler_patterns() );
+
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
+	}
+	
+	/**
+	 * 預期：當 SAVEQUERIES 開啟時，init() 應註冊 shutdown hook。
+	 */
+	/*
+	public function test_init_when_savequeries_enabled() {
+
+		if ( ! defined( 'SAVEQUERIES' ) || ! SAVEQUERIES ) {
+			$this->markTestSkipped(
+				'SAVEQUERIES is not enabled in current environment.'
+			);
+		}
+
+		remove_action(
+			'shutdown',
+			[ 'LIAISIHM_Query_Profiler', 'collect_and_store_queries' ],
+			999
+		);
+
+		LIAISIHM_Query_Profiler::init();
+
+		$this->assertSame(
+			999,
+			has_action(
+				'shutdown',
+				[ 'LIAISIHM_Query_Profiler', 'collect_and_store_queries' ]
+			)
+		);
+	}
+	*/
+	/**
+	 * 預期：多次執行 init()，同一個 callback 在相同 priority 下仍只有一個註冊項目。
+	 */
+	/*
+	public function test_init_registers_shutdown_hook() {
+
+		if ( ! defined( 'SAVEQUERIES' ) || ! SAVEQUERIES ) {
+			$this->markTestSkipped(
+				'SAVEQUERIES is not enabled.'
+			);
+		}
+
+		LIAISIHM_Query_Profiler::init();
+
+		$priority = has_action(
+			'shutdown',
+			[ 'LIAISIHM_Query_Profiler', 'collect_and_store_queries' ]
+		);
+
+		$this->assertNotFalse( $priority );
+	}
+	
+	public function test_init_does_not_register_duplicate_shutdown_hooks() {
+
+		if ( ! defined( 'SAVEQUERIES' ) || ! SAVEQUERIES ) {
+			$this->markTestSkipped(
+				'SAVEQUERIES is not enabled in current environment.'
+			);
+		}
+
+		global $wp_filter;
+
+		remove_action(
+			'shutdown',
+			[ 'LIAISIHM_Query_Profiler', 'collect_and_store_queries' ],
+			999
+		);
+
+		LIAISIHM_Query_Profiler::init();
+		LIAISIHM_Query_Profiler::init();
+		LIAISIHM_Query_Profiler::init();
+
+		$callbacks = $wp_filter['shutdown']->callbacks[999] ?? [];
+
+		$matching_callbacks = array_filter(
+			$callbacks,
+			function ( $item ) {
+				return (
+					is_array( $item['function'] ) &&
+					'LIAISIHM_Query_Profiler' === $item['function'][0] &&
+					'collect_and_store_queries' === $item['function'][1]
+				);
+			}
+		);
+
+		$this->assertCount( 1, $matching_callbacks );
+	}
+	*/
+
+
 
 	/**
 	 * 測試當 SAVEQUERIES 未定義或為 false 時不註冊 shutdown hook

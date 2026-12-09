@@ -209,7 +209,6 @@ class LIAISIHM_DB {
 
         // 2. 雖然此查詢無變數，但習慣上使用 prepare 增加一致性
         // 或是將 LIMIT 設為參數，增加方法的靈活性
-        //$liaisihm_cache_key  = 'result_' . $table ;
         $liaisihm_cache_key = 'result_' . $table . '_' . absint( $limit );
         $liaisihm_cache_group = 'liaison_site_health_group';
         $result = wp_cache_get( $liaisihm_cache_key, $liaisihm_cache_group );

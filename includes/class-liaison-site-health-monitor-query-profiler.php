@@ -50,6 +50,16 @@ class LIAISIHM_Query_Profiler {
                 continue;
             }
 
+            //完整驗證 Query Entry 的格式
+            if (
+                ! is_array( $query ) ||
+                ! isset( $query[0], $query[1] ) ||
+                ! is_string( $query[0] ) ||
+                ! is_numeric( $query[1] )
+            ) {
+                continue;
+            }
+
             $time_ms = $time * 1000;
             if ( $time_ms < $threshold_ms ) {
                 continue;
@@ -98,30 +108,6 @@ class LIAISIHM_Query_Profiler {
             LIAISIHM_DB::cleanup( self::RETENTION_DAYS );
         }
     }
-
-    /*
-    private static function get_simplified_backtrace() {
-        // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace
-        $trace = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS );
-        $stack = [];
-
-        foreach ( $trace as $node ) {
-            // 排除掉我們自己的插件檔案與 WordPress 核心資料庫處理檔案，直達病灶
-            if ( isset( $node['file'] ) && 
-                strpos( $node['file'], 'wp-db.php' ) === false && 
-                strpos( $node['file'], 'class-shm-wpdb.php' ) === false ) {
-                
-                $file = str_replace( ABSPATH, '', $node['file'] ); // 簡化路徑，隱藏伺服器隱私
-                $stack[] = "{$file}:{$node['line']} ({$node['function']})";
-            }
-            
-            // 只取前 5 層，避免儲存負擔過大
-            if ( count( $stack ) >= 5 ) break;
-        }
-
-        return implode( "\n", $stack );
-    }
-        */
     
     private static function get_simplified_backtrace( $trace = null ) {
         if ( null === $trace ) {
@@ -162,12 +148,6 @@ class LIAISIHM_Query_Profiler {
         
         //LIAISIHM_DB::insert_batch( $data );
     }
-
-    //private static function normalize_sql( $sql ) {
-    //    $sql = preg_replace( '/\'[^\']*\'/', '?', $sql );
-    //    $sql = preg_replace( '/\b\d+\b/', '?', $sql );
-    //    return trim( $sql );
-    //}
 
     private static function normalize_sql( $sql ) {
         $sql = preg_replace( "/'(?:''|[^'])*'/", '?', $sql );
