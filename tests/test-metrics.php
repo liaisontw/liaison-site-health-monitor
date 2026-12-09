@@ -10,10 +10,14 @@ class LIAISIHM_Metrics_Test extends WP_UnitTestCase {
 	 * 測試記憶體峰值回傳值是否為正整數
 	 */
 	public function test_memory_peak() {
-		$peak = LIAISIHM_metrics::memory_peak();
+		$current = LIAISIHM_metrics::shm_get_memory_usage();
+		$peak    = LIAISIHM_metrics::memory_peak();
 
 		$this->assertIsInt( $peak );
-		$this->assertGreaterThan( 0, $peak );
+		$this->assertGreaterThanOrEqual(
+			$current,
+			$peak
+		);
 	}
 
 	/**
@@ -38,6 +42,16 @@ class LIAISIHM_Metrics_Test extends WP_UnitTestCase {
 		$this->assertGreaterThan( 0, $usage );
 	}
 
+	public function test_memory_usage_conversion() {
+		$expected = round(
+			memory_get_usage( true ) / 1024 / 1024,
+			2
+		);
+
+		$actual = LIAISIHM_metrics::shm_get_memory_usage();
+
+		$this->assertEquals( $expected, $actual );
+	}
 	/**
 	 * 測試當 SAVEQUERIES 未啟用或無查詢紀錄時回傳 0
 	 */
@@ -46,11 +60,19 @@ class LIAISIHM_Metrics_Test extends WP_UnitTestCase {
 
 		// 備份現有查詢紀錄並清空
 		$original_queries = $wpdb->queries;
-		$wpdb->queries    = [];
 
-		$query_time = LIAISIHM_metrics::shm_get_db_query_time();
+		try {
+			$wpdb->queries = [
+				[ 'SELECT 1', 0.015, 'stack_1' ],
+				[ 'SELECT 2', 0.025, 'stack_2' ],
+			];
 
-		$this->assertEquals( 0, $query_time );
+			$query_time = LIAISIHM_metrics::shm_get_db_query_time();
+
+			$this->assertEquals( 40.0, $query_time );
+		} finally {
+			$wpdb->queries = $original_queries;
+		}
 
 		// 還原紀錄
 		$wpdb->queries = $original_queries;
