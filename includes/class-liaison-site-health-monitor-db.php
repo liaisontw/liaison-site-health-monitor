@@ -40,9 +40,13 @@ class LIAISIHM_DB {
 
         $result = dbDelta( $sql );
 
-        error_log( 'DB table: ' . $table );
-        error_log( 'dbDelta: ' . print_r( $result, true ) );
-        error_log( 'DB error: ' . $wpdb->last_error );
+        if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+           //error_log( 'DB table: ' . $table );
+        } else {
+            error_log( 'DB table: ' . $table );
+            error_log( 'dbDelta: ' . print_r( $result, true ) );
+            error_log( 'DB error: ' . $wpdb->last_error );
+        }
     }
 
     /*
@@ -76,6 +80,18 @@ class LIAISIHM_DB {
 
     public static function insert( array $row ) {
         global $wpdb;
+
+        $required_fields = [
+            'query_hash',
+            'query_text',
+            'total_time_ms',
+        ];
+
+        foreach ( $required_fields as $field ) {
+            if ( ! isset( $row[ $field ] ) ) {
+                return false;
+            }
+        }
 
         $table_name = esc_sql( self::table_name() );
 
@@ -193,11 +209,14 @@ class LIAISIHM_DB {
 
         // 2. 雖然此查詢無變數，但習慣上使用 prepare 增加一致性
         // 或是將 LIMIT 設為參數，增加方法的靈活性
-        $liaisihm_cache_key  = 'result_' . $table ;
+        //$liaisihm_cache_key  = 'result_' . $table ;
+        $liaisihm_cache_key = 'result_' . $table . '_' . absint( $limit );
         $liaisihm_cache_group = 'liaison_site_health_group';
         $result = wp_cache_get( $liaisihm_cache_key, $liaisihm_cache_group );
 
         if ( false === $result ) {
+            wp_cache_delete( $liaisihm_cache_key, $liaisihm_cache_group );
+
             // phpcs:ignore WordPress.DB.PreparedSQL.NotPreparedUse
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
             $result = $wpdb->get_results( 
