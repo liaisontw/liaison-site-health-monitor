@@ -1,19 +1,22 @@
 (function () {
 	'use strict';
 
-	document.addEventListener('DOMContentLoaded', function () {
+	function initShmComponents(root) {
+		const scope = root || document;
 		const i18n = window.shmAdminI18n || {
 			recordsLabel: 'records',
 			viewLabel: 'View',
 			hideLabel: 'Hide',
 		};
 
-		const table = document.getElementById('shmQueryTable');
-		const thresholdSelect = document.getElementById('shmThresholdSelect');
-		const countBadge = document.getElementById('shmVisibleCount');
-		const emptyRow = document.getElementById('shmFilterEmpty');
+		// 1. Threshold filter (works with #shmThresholdSelect + #shmQueryTable)
+		const thresholdSelect = scope.querySelector('#shmThresholdSelect');
+		const table = scope.querySelector('#shmQueryTable');
+		const countBadge = scope.querySelector('#shmVisibleCount');
+		const emptyRow = scope.querySelector('#shmFilterEmpty');
 
-		if (thresholdSelect && table) {
+		if (thresholdSelect && table && !thresholdSelect.dataset.shmBound) {
+			thresholdSelect.dataset.shmBound = '1';
 			thresholdSelect.addEventListener('change', function () {
 				const minMs = parseFloat(this.value) || 0;
 				const rows = table.querySelectorAll('tbody tr[data-time-ms]');
@@ -37,7 +40,12 @@
 			});
 		}
 
-		document.querySelectorAll('.shm-toggle-stack').forEach(function (btn) {
+		// 2. Call stack toggle
+		scope.querySelectorAll('.shm-toggle-stack').forEach(function (btn) {
+			if (btn.dataset.shmBound) {
+				return;
+			}
+			btn.dataset.shmBound = '1';
 			btn.addEventListener('click', function () {
 				const targetId = btn.getAttribute('aria-controls');
 				const target = document.getElementById(targetId);
@@ -50,5 +58,15 @@
 				btn.textContent = expanded ? i18n.viewLabel : i18n.hideLabel;
 			});
 		});
-	});
+	}
+
+	window.ShmComponents = { init: initShmComponents };
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', function () {
+			initShmComponents(document);
+		});
+	} else {
+		initShmComponents(document);
+	}
 })();
