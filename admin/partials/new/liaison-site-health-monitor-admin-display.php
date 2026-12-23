@@ -108,6 +108,36 @@ foreach ( $distribution as $item ) {
 		$top_category_label = $item['label'];
 	}
 }
+
+$current_threshold  = LIAISIHM_DB::get_threshold();
+$memory             = isset( $memory ) ? $memory : '—';
+$db_time            = isset( $db_time ) ? $db_time : '—';
+$plugins            = isset( $plugins ) ? $plugins : 0;
+$wp_version_display = isset( $wp_version ) && '' !== (string) $wp_version ? (string) $wp_version : get_bloginfo( 'version' );
+$liaisihm_rows      = isset( $liaisihm_rows ) && is_array( $liaisihm_rows ) ? $liaisihm_rows : array();
+$query_count        = count( $liaisihm_rows );
+
+// 取得目前啟用的外掛清單
+if ( ! function_exists( 'get_plugin_data' ) ) {
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+}
+$active_plugin_files = (array) get_option( 'active_plugins', array() );
+if ( is_multisite() ) {
+	$network_plugins     = array_keys( (array) get_site_option( 'active_sitewide_plugins', array() ) );
+	$active_plugin_files = array_unique( array_merge( $active_plugin_files, $network_plugins ) );
+}
+$active_plugin_names = array();
+foreach ( $active_plugin_files as $plugin_file ) {
+	$plugin_path = WP_PLUGIN_DIR . '/' . $plugin_file;
+	if ( file_exists( $plugin_path ) ) {
+		$plugin_data           = get_plugin_data( $plugin_path, false, false );
+		$active_plugin_names[] = ! empty( $plugin_data['Name'] ) ? $plugin_data['Name'] : $plugin_file;
+	} else {
+		$active_plugin_names[] = $plugin_file;
+	}
+}
+sort( $active_plugin_names, SORT_NATURAL | SORT_FLAG_CASE );
+
 ?>
 <div class="wrap shm-new-ui">
 	<header class="shm-page-header">
@@ -116,18 +146,51 @@ foreach ( $distribution as $item ) {
 			<h1><?php esc_html_e( 'Database Performance', 'liaison-site-health-monitor' ); ?></h1>
 			<p class="shm-page-description"><?php esc_html_e( 'Understand database activity and track slow queries across your WordPress site.', 'liaison-site-health-monitor' ); ?></p>
 		</div>
-		<div class="shm-header-meta">
-			<span class="shm-version-badge">
-				<span class="shm-status-dot" aria-hidden="true"></span>
-				<?php
-				printf(
-					/* translators: %s: WordPress version number */
-					esc_html__( 'WordPress %s · Active', 'liaison-site-health-monitor' ),
-					esc_html( $wp_version_display )
-				);
-				?>
-			</span>
-		</div>
+	
+        <div class="shm-header-meta" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; box-sizing: border-box;">
+            <span class="shm-version-badge" style="display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; box-sizing: border-box;">
+                <span class="shm-status-dot" aria-hidden="true"></span>
+                <?php
+                printf(
+                    /* translators: %s: WordPress version number */
+                    esc_html__( 'WordPress %s · Active', 'liaison-site-health-monitor' ),
+                    esc_html( $wp_version_display )
+                );
+                ?>
+            </span>
+
+            <span class="shm-version-badge" style="display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; box-sizing: border-box;">
+                <span class="shm-status-dot" aria-hidden="true"></span>
+                <?php
+                printf(
+                    /* translators: %s: PHP memory usage */
+                    esc_html__( 'PHP Memory %s MB', 'liaison-site-health-monitor' ),
+                    esc_html( (string) $memory )
+                );
+                ?>
+            </span>
+
+            <span class="shm-version-badge" style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; width: 100%; box-sizing: border-box;">
+                <span class="shm-status-dot" aria-hidden="true"></span>
+                <?php
+                printf(
+                    /* translators: %s: Active plugins count */
+                    esc_html__( 'Active Plugins %s', 'liaison-site-health-monitor' ),
+                    esc_html( number_format_i18n( (int) $plugins ) )
+                );
+                ?>
+                <select id="shmActivePluginsSelect" class="shm-range-select" aria-label="<?php esc_attr_e( 'Active plugins list', 'liaison-site-health-monitor' ); ?>" style="min-height: 24px; line-height: 1.2; padding: 2px 24px 2px 8px; font-size: 12px; max-width: 180px;">
+                    <option value="">
+                        <?php esc_html_e( 'View plugins…', 'liaison-site-health-monitor' ); ?>
+                    </option>
+                    <?php foreach ( $active_plugin_names as $plugin_name ) : ?>
+                        <option value="<?php echo esc_attr( $plugin_name ); ?>">
+                            <?php echo esc_html( $plugin_name ); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </span>
+        </div>
 	</header>
 
 	<div class="shm-preview-notice" role="status">
